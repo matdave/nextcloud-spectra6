@@ -12,7 +12,7 @@ services:
     tmpfs:
       - /tmp:size=16m,noexec,nosuid
     ports:
-      - "8000:8000"o
+      - "8000:8000"
     environment:
       NEXTCLOUD_URL: ${NEXTCLOUD_URL:?Set NEXTCLOUD_URL in .env}
       NEXTCLOUD_TAG: ${NEXTCLOUD_TAG:?Set NEXTCLOUD_TAG in .env}

@@ -83,13 +83,13 @@ class NextcloudClient:
                 return tag_id
         return None
 
-    def list_tagged_images(self, tag_id: str, tag_name: str) -> list[TaggedImage]:
+    def list_tagged_images(self, tag_id: str, tag_name: str | None = None) -> list[TaggedImage]:
         if not tag_id.isdecimal():
             raise NextcloudError("Invalid system tag identifier")
         body = (
             '<oc:filter-files xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">'
             "<d:prop><d:getcontenttype/><d:getcontentlength/><d:resourcetype/>"
-            "<oc:tags/></d:prop><oc:filter-rules>"
+            "</d:prop><oc:filter-rules>"
             f"<oc:systemtag>{tag_id}</oc:systemtag>"
             "</oc:filter-rules></oc:filter-files>"
         )
@@ -106,13 +106,6 @@ class NextcloudClient:
         seen: set[str] = set()
         for response in root.findall(f"{{{DAV}}}response"):
             properties = _response_properties(response)
-            tags_element = properties.find(f"{{{OC}}}tags")
-            if tags_element is None:
-                raise NextcloudError("Tagged REPORT response omitted tag properties")
-            tags = {tag.text for tag in tags_element.findall(f"{{{OC}}}tag") if tag.text}
-            if tag_name not in tags:
-                continue
-
             mime_type = (properties.findtext(f"{{{DAV}}}getcontenttype") or "").split(";", 1)[0].lower()
             if mime_type not in IMAGE_MIME_TYPES:
                 continue

@@ -104,17 +104,17 @@ def test_tag_report_filters_candidates_and_rejects_external_urls() -> None:
       <d:response><d:href>/remote.php/dav/files/frame-reader/photo.png</d:href>
         <d:propstat><d:prop><d:getcontenttype>image/png</d:getcontenttype>
           <d:getcontentlength>100</d:getcontentlength><d:resourcetype/>
-          <oc:tags><oc:tag>Frame</oc:tag></oc:tags></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+          </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
       </d:response>
-      <d:response><d:href>/remote.php/dav/files/frame-reader/other.png</d:href>
-        <d:propstat><d:prop><d:getcontenttype>image/png</d:getcontenttype>
-          <d:getcontentlength>100</d:getcontentlength><d:resourcetype/>
-          <oc:tags><oc:tag>Other</oc:tag></oc:tags></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+      <d:response><d:href>/remote.php/dav/files/frame-reader/folder</d:href>
+        <d:propstat><d:prop><d:getcontenttype>httpd/unix-directory</d:getcontenttype>
+          <d:getcontentlength>100</d:getcontentlength><d:resourcetype><d:collection/></d:resourcetype>
+          </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
       </d:response>
       <d:response><d:href>https://attacker.example/file.png</d:href>
         <d:propstat><d:prop><d:getcontenttype>image/png</d:getcontenttype>
           <d:getcontentlength>100</d:getcontentlength><d:resourcetype/>
-          <oc:tags><oc:tag>Frame</oc:tag></oc:tags></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+          </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
       </d:response>
     </d:multistatus>""".encode()
 
