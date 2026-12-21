@@ -1,0 +1,68 @@
+from __future__ import annotations
+
+import io
+import warnings
+
+from PIL import Image, ImageOps
+
+
+WIDTH = 800
+HEIGHT = 480
+PALETTE = (
+    (255, 255, 255),
+    (0, 0, 0),
+    (255, 0, 0),
+    (255, 255, 0),
+    (0, 255, 0),
+    (0, 0, 255),
+)
+Image.MAX_IMAGE_PIXELS = 8_000_000
+
+
+class ImageProcessingError(ValueError):
+    pass
+
+
+def encode_frame(source: bytes) -> bytes:
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(source)) as opened:
+                opened.load()
+                oriented = ImageOps.exif_transpose(opened)
+                rgba = oriented.convert("RGBA")
+        rgba.thumbnail((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+        canvas = Image.new("RGBA", (WIDTH, HEIGHT), (255, 255, 255, 255))
+        canvas.alpha_composite(rgba, ((WIDTH - rgba.width) // 2, (HEIGHT - rgba.height) // 2))
+        palette = Image.new("P", (1, 1))
+        palette_values = [value for color in PALETTE for value in color]
+        palette_values.extend([255, 255, 255] * (256 - len(PALETTE)))
+        palette.putpalette(palette_values)
+        indexed = canvas.convert("RGB").quantize(
+            palette=palette,
+            dither=Image.Dither.FLOYDSTEINBERG,
+        )
+        return pack_nibbles(indexed.tobytes())
+    except (
+        EOFError,
+        Image.DecompressionBombError,
+        Image.DecompressionBombWarning,
+        OSError,
+        OverflowError,
+        SyntaxError,
+        ValueError,
+    ) as exc:
+        raise ImageProcessingError("Image could not be decoded safely") from exc
+
+
+def pack_nibbles(indices: bytes) -> bytes:
+    if len(indices) != WIDTH * HEIGHT or len(indices) % 2:
+        raise ImageProcessingError("Pixel buffer has an invalid length")
+    packed = bytearray(len(indices) // 2)
+    for pixel in range(0, len(indices), 2):
+        first = indices[pixel]
+        second = indices[pixel + 1]
+        if first > 5 or second > 5:
+            raise ImageProcessingError("Pixel buffer contains an invalid palette index")
+        packed[pixel // 2] = (first << 4) | second
+    return bytes(packed)

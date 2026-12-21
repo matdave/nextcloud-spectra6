@@ -1,0 +1,16 @@
+.idea
+.vim
+.opencode
+.junie
+.pio
+.venv/
+.env
+secrets/
+.vscode/
+secrets*.h
+*.pyc
+__pycache__/
+.DS_Store
+.devcontainer
+logs/
+coredump*.bin
