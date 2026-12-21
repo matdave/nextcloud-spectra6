@@ -16,7 +16,7 @@ PALETTE = (
     (0, 255, 0),
     (0, 0, 255),
 )
-Image.MAX_IMAGE_PIXELS = 8_000_000
+Image.MAX_IMAGE_PIXELS = 100_000_000
 
 
 class ImageProcessingError(ValueError):

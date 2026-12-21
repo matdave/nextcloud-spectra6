@@ -92,6 +92,15 @@ def test_frame_pixels_are_packed_high_nibble_first() -> None:
     assert payload[0] == 0x15
 
 
+def test_high_resolution_camera_photo_is_processed() -> None:
+    # 12MP photo (e.g. 4032 x 3024)
+    image = Image.new("RGB", (4032, 3024), (255, 0, 0))
+    data = io.BytesIO()
+    image.save(data, format="JPEG")
+    payload = encode_frame(data.getvalue())
+    assert len(payload) == 192_000
+
+
 def test_oversized_image_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 2)
     with pytest.raises(ImageProcessingError):

@@ -10,10 +10,12 @@
 #include <WebServer.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
+#include <algorithm>
 #include <driver/rtc_io.h>
 #include <esp_crt_bundle.h>
 #include <esp_sleep.h>
 #include <time.h>
+#include <vector>
 
 #include "board_config.h"
 #include "secrets.h"
@@ -389,22 +391,232 @@ String htmlEscape(String value) {
     return value;
 }
 
-void sendPortalPage(const String& message = "") {
-    String page = "<!doctype html><html><meta name='viewport' content='width=device-width'>";
-    page += "<title>Photo frame setup</title><h1>Photo frame setup</h1>";
-    if (!message.isEmpty()) {
-        page += "<p>" + htmlEscape(message) + "</p>";
+void handleScan() {
+    int16_t n = WiFi.scanNetworks(false, false, false, 300);
+    String json = "[";
+    if (n > 0) {
+        struct ScannedNet {
+            String ssid;
+            int32_t rssi;
+            bool secure;
+        };
+        std::vector<ScannedNet> list;
+        for (int16_t i = 0; i < n; ++i) {
+            String ssid = WiFi.SSID(i);
+            if (ssid.isEmpty()) {
+                continue;
+            }
+            int32_t rssi = WiFi.RSSI(i);
+            bool secure = (WiFi.encryptionType(i) != WIFI_AUTH_OPEN);
+            bool exists = false;
+            for (auto& item : list) {
+                if (item.ssid == ssid) {
+                    if (rssi > item.rssi) {
+                        item.rssi = rssi;
+                    }
+                    exists = true;
+                    break;
+                }
+            }
+            if (!exists) {
+                list.push_back({ssid, rssi, secure});
+            }
+        }
+        std::sort(list.begin(), list.end(), [](const ScannedNet& a, const ScannedNet& b) {
+            return a.rssi > b.rssi;
+        });
+        for (size_t i = 0; i < list.size(); ++i) {
+            if (i > 0) {
+                json += ",";
+            }
+            json += "{\"ssid\":\"";
+            String esc = list[i].ssid;
+            esc.replace("\\", "\\\\");
+            esc.replace("\"", "\\\"");
+            json += esc;
+            json += "\",\"rssi\":";
+            json += String(list[i].rssi);
+            json += ",\"secure\":";
+            json += (list[i].secure ? "true" : "false");
+            json += "}";
+        }
     }
-    page += "<form method='post' action='/save'>";
-    page += "<label>Home Wi-Fi name <input name='ssid' maxlength='32' value='" + htmlEscape(settings.wifiSsid) +
-            "' required></label><br>";
-    page += "<label>Home Wi-Fi password <input name='wifi_password' type='password' autocomplete='new-password'></label><br>";
-    page += "<label>Service URL <input name='server_url' type='url' value='" + htmlEscape(settings.serverUrl) +
-            "' required></label><br>";
-    page += "<label>Device key <input name='device_key' type='password' autocomplete='new-password' "
-            "placeholder='Leave blank to keep the saved key'></label><br>";
-    page += "<button type='submit'>Validate and save</button></form>";
-    page += "<p>Use 2.4 GHz Wi-Fi. Blank key keeps the saved key. Blank Wi-Fi password keeps the saved password for the same network; for a new network it means an open network.</p></html>";
+    json += "]";
+    WiFi.scanDelete();
+    portal.sendHeader("Cache-Control", "no-store");
+    portal.send(200, "application/json; charset=utf-8", json);
+}
+
+void sendPortalPage(const String& message = "") {
+    String page = R"HTML(<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Spectra 6 Frame Setup</title>
+<style>
+:root{
+  --bg:#0f172a;--card:#1e293b;--text:#f8fafc;--muted:#94a3b8;--border:#334155;
+  --primary:#3b82f6;--primary-hover:#2563eb;--input-bg:#0f172a;--radius:12px;
+}
+@media(prefers-color-scheme:light){
+  :root{
+    --bg:#f1f5f9;--card:#ffffff;--text:#0f172a;--muted:#64748b;--border:#cbd5e1;
+    --primary:#2563eb;--primary-hover:#1d4ed8;--input-bg:#f8fafc;
+  }
+}
+*{box-sizing:border-box;margin:0;padding:0;}
+body{
+  font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  background:var(--bg);color:var(--text);padding:24px 16px;display:flex;justify-content:center;
+  align-items:center;min-height:100vh;
+}
+.card{
+  width:100%;max-width:440px;background:var(--card);border-radius:var(--radius);
+  padding:28px;border:1px solid var(--border);box-shadow:0 10px 25px -5px rgba(0,0,0,0.2);
+}
+.header{margin-bottom:22px;text-align:center;}
+.header h1{font-size:22px;font-weight:700;margin-bottom:6px;}
+.header p{color:var(--muted);font-size:13px;}
+.group{margin-bottom:16px;}
+label{display:block;font-size:13px;font-weight:600;margin-bottom:6px;}
+input,select{
+  width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:8px;
+  font-size:14px;background:var(--input-bg);color:var(--text);outline:none;
+  transition:border-color .15s,box-shadow .15s;
+}
+input:focus,select:focus{
+  border-color:var(--primary);box-shadow:0 0 0 3px rgba(59,130,246,0.25);
+}
+.picker-row{display:flex;gap:8px;margin-bottom:8px;}
+.picker-row select{flex:1;}
+.btn-scan{
+  background:var(--input-bg);border:1px solid var(--border);color:var(--text);
+  padding:10px 14px;border-radius:8px;font-weight:600;cursor:pointer;white-space:nowrap;
+  font-size:13px;transition:background .15s;
+}
+.btn-scan:hover{background:var(--border);}
+.btn-primary{
+  width:100%;background:var(--primary);color:#fff;padding:12px;border:none;
+  border-radius:8px;font-size:15px;font-weight:600;cursor:pointer;margin-top:8px;
+  transition:background .15s,opacity .15s;
+}
+.btn-primary:hover{background:var(--primary-hover);}
+.btn-primary:disabled{opacity:0.6;cursor:not-allowed;}
+.note{
+  font-size:12px;color:var(--muted);line-height:1.5;margin-top:20px;padding-top:16px;
+  border-top:1px solid var(--border);
+}
+.alert{
+  background:rgba(239,68,68,0.15);border:1px solid #ef4444;color:#ef4444;
+  padding:12px;border-radius:8px;font-size:13px;margin-bottom:18px;display:none;
+}
+.success{
+  background:rgba(34,197,94,0.15);border:1px solid #22c55e;color:#22c55e;
+  padding:12px;border-radius:8px;font-size:13px;margin-bottom:18px;display:none;
+}
+</style></head><body>
+<div class="card">
+<div class="header">
+<h1>Spectra 6 Frame Setup</h1>
+<p>Configure Wi-Fi &amp; Nextcloud connection</p>
+</div>
+<div id="alert" class="alert"></div>
+<div id="success" class="success"></div>
+<form id="setup_form" method="post" action="/save">
+<div class="group">
+<label for="wifi_select">Available 2.4 GHz Networks</label>
+<div class="picker-row">
+<select id="wifi_select" onchange="selectNetwork(this.value)">
+<option value="">Scanning for networks...</option>
+</select>
+<button type="button" id="scan_btn" class="btn-scan" onclick="scanNetworks()">↻ Scan</button>
+</div>
+</div>
+<div class="group">
+<label for="ssid">Home Wi-Fi Name (SSID)</label>
+<input id="ssid" name="ssid" maxlength="32" required placeholder="Enter network name" value=")HTML";
+    page += htmlEscape(settings.wifiSsid);
+    page += R"HTML("></div>
+<div class="group">
+<label for="wifi_password">Home Wi-Fi Password</label>
+<input id="wifi_password" name="wifi_password" type="password" autocomplete="new-password" placeholder="Leave blank for saved or open network">
+</div>
+<div class="group">
+<label for="server_url">Service URL</label>
+<input id="server_url" name="server_url" type="url" required placeholder="https://spectra6.example.com" value=")HTML";
+    page += htmlEscape(settings.serverUrl);
+    page += R"HTML("></div>
+<div class="group">
+<label for="device_key">Device Bearer Key</label>
+<input id="device_key" name="device_key" type="password" autocomplete="new-password" placeholder="Leave blank to keep saved key">
+</div>
+<button type="submit" id="save_btn" class="btn-primary">Validate and Save</button>
+</form>
+<p class="note">Connects to 2.4 GHz Wi-Fi only. Leaving the device key blank keeps the currently stored key. Leaving the password blank retains the existing password for the same network.</p>
+</div>
+<script>
+async function scanNetworks(){
+  const sel=document.getElementById('wifi_select');
+  const btn=document.getElementById('scan_btn');
+  sel.disabled=true;btn.disabled=true;btn.textContent='...';
+  sel.innerHTML='<option value="">Scanning networks...</option>';
+  try{
+    const res=await fetch('/scan');
+    const nets=await res.json();
+    sel.innerHTML='<option value="">-- Select a nearby network --</option>';
+    if(!nets.length){
+      sel.innerHTML='<option value="">No 2.4 GHz networks found</option>';
+    }else{
+      nets.forEach(n=>{
+        const opt=document.createElement('option');
+        opt.value=n.ssid;
+        opt.textContent=n.ssid+' ('+n.rssi+' dBm'+(n.secure?' 🔒':'')+')';
+        sel.appendChild(opt);
+      });
+    }
+  }catch(e){
+    sel.innerHTML='<option value="">Scan failed (click Scan to retry)</option>';
+  }finally{
+    sel.disabled=false;btn.disabled=false;btn.textContent='↻ Scan';
+  }
+}
+function selectNetwork(val){
+  if(val){
+    document.getElementById('ssid').value=val;
+    document.getElementById('wifi_password').focus();
+  }
+}
+document.getElementById('setup_form').addEventListener('submit',async function(e){
+  e.preventDefault();
+  const alert=document.getElementById('alert');
+  const success=document.getElementById('success');
+  const btn=document.getElementById('save_btn');
+  alert.style.display='none';
+  success.style.display='none';
+  btn.disabled=true;
+  btn.textContent='Validating & Saving...';
+  try{
+    const res=await fetch('/save',{method:'POST',body:new URLSearchParams(new FormData(this))});
+    const txt=await res.text();
+    if(res.ok){
+      success.textContent=txt||'Settings saved successfully! The frame is now connecting to fetch photos.';
+      success.style.display='block';
+      btn.textContent='Saved ✓';
+    }else{
+      alert.textContent=txt||'Failed to validate and save settings.';
+      alert.style.display='block';
+      btn.disabled=false;
+      btn.textContent='Validate and Save';
+    }
+  }catch(err){
+    alert.textContent='Connection error. Please try again.';
+    alert.style.display='block';
+    btn.disabled=false;
+    btn.textContent='Validate and Save';
+  }
+});
+window.addEventListener('DOMContentLoaded',scanNetworks);
+</script>
+</body></html>)HTML";
+
     portal.sendHeader("Cache-Control", "no-store");
     portal.send(200, "text/html; charset=utf-8", page);
 }
@@ -467,6 +679,7 @@ void startSetupPortal() {
     Serial.printf("Setup portal active at http://%s/\n", WiFi.softAPIP().toString().c_str());
     dnsServer.start(53, "*", WiFi.softAPIP());
     portal.on("/", HTTP_GET, []() { sendPortalPage(); });
+    portal.on("/scan", HTTP_GET, handleScan);
     portal.on("/save", HTTP_POST, handleSave);
     portal.onNotFound([]() {
         portal.sendHeader("Location", "http://192.168.4.1/");
