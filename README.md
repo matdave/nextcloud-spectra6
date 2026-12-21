@@ -2,6 +2,10 @@
 
 This repository contains an on-demand photo service and ESP32 firmware for the Good Display GDEP073E01 / ESP32-L(C73) frame. The service authenticates each frame, discovers only files carrying the configured Nextcloud system tag, converts a random supported image, and returns the versioned 800×480 4-bit frame payload. Firmware stages and validates the whole response before refreshing the panel.
 
+## Continuous integration
+
+GitHub Actions builds the Docker image on every push and pull request, and can also be started manually from the Actions tab. The workflow tags the image `nextcloud-spectra6:ci` on the runner; it does not publish the image to a registry.
+
 ## Server deployment
 
 Requirements: Docker Engine with the Compose plugin, a Nextcloud account with access to the photos and system tag, a Nextcloud app password, and a public HTTPS reverse proxy.
