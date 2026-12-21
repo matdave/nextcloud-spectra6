@@ -32,7 +32,7 @@ The server bounds WebDAV response sizes, image download sizes, decoded pixel cou
 The PlatformIO project is under `firmware/`. It uses the ESP32 Arduino framework, LittleFS for bounded staging, Preferences for settings, and `GxEPD2_730c_GDEP073E01` in paged mode.
 
 1. Install PlatformIO and confirm the exact ESP32-L(C73) board revision and flash size.
-2. Copy `firmware/include/secrets.h.example` to `firmware/include/secrets.h`. Set the public HTTPS service URL, a unique frame key matching an active server digest, a unique setup SSID and password, and the trusted server CA certificate. Never commit `secrets.h`.
+2. Copy `firmware/include/secrets.h.example` to `firmware/include/secrets.h`. Set the public HTTPS service URL, a unique frame key matching an active server digest, and a unique setup SSID and password. Never commit `secrets.h`.
 3. Verify and set `EPD_CS_PIN`, `EPD_DC_PIN`, `EPD_RST_PIN`, `EPD_BUSY_PIN`, SPI pins, and `SETUP_BUTTON_PIN` in `firmware/include/board_config.h` for the board in hand. The checked-in defaults are generic ESP32 pins, not confirmed C73 wiring. The setup button must be active-low and connected to a GPIO that supports ESP32 deep-sleep external wake; if the supplied button cannot wake the selected sleep mode, wire an RTC-capable wake button or use an always-responsive USB-powered design.
 4. Build and flash with `pio run -d firmware -e esp32l_c73 -t upload`.
 

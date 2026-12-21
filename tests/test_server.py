@@ -122,6 +122,7 @@ def test_tag_report_filters_candidates_and_rejects_external_urls() -> None:
         nonlocal report_seen
         if request.method == "REPORT":
             report_seen = True
+            assert b"<oc:filter-files" in request.content
             assert b"<oc:systemtag>12</oc:systemtag>" in request.content
             return httpx.Response(207, content=root)
         pytest.fail(f"Unexpected DAV request: {request.method}")

@@ -87,11 +87,11 @@ class NextcloudClient:
         if not tag_id.isdecimal():
             raise NextcloudError("Invalid system tag identifier")
         body = (
-            '<d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">'
+            '<oc:filter-files xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">'
             "<d:prop><d:getcontenttype/><d:getcontentlength/><d:resourcetype/>"
             "<oc:tags/></d:prop><oc:filter-rules>"
             f"<oc:systemtag>{tag_id}</oc:systemtag>"
-            "</oc:filter-rules></d:propfind>"
+            "</oc:filter-rules></oc:filter-files>"
         )
         content = self._request(
             "REPORT",

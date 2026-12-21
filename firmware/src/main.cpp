@@ -11,6 +11,7 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <driver/rtc_io.h>
+#include <esp_crt_bundle.h>
 #include <esp_sleep.h>
 #include <time.h>
 
@@ -18,9 +19,12 @@
 #include "secrets.h"
 
 #if !defined(FRAME_SERVER_URL) || !defined(FRAME_DEVICE_KEY) || !defined(FRAME_SETUP_AP_SSID) || \
-    !defined(FRAME_SETUP_AP_PASSWORD) || !defined(SERVER_ROOT_CA)
+    !defined(FRAME_SETUP_AP_PASSWORD)
 #error "Configure firmware/include/secrets.h before building"
 #endif
+
+extern const uint8_t rootca_crt_bundle_start[] asm("_binary_x509_crt_bundle_start");
+extern const uint8_t rootca_crt_bundle_end[] asm("_binary_x509_crt_bundle_end");
 
 namespace {
 
@@ -192,7 +196,7 @@ bool configureRequest(HTTPClient& http, WiFiClientSecure& tls, const FrameSettin
     if (!validHttpsUrl(candidate.serverUrl) || !validDeviceKey(candidate.deviceKey)) {
         return false;
     }
-    tls.setCACert(SERVER_ROOT_CA);
+    tls.setCACertBundle(rootca_crt_bundle_start, rootca_crt_bundle_end - rootca_crt_bundle_start);
     http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
     http.setTimeout(HTTP_TIMEOUT_MS);
     const char* responseHeaders[] = {"Content-Type", "X-Frame-Format", "X-Frame-Width", "X-Frame-Height"};
@@ -450,13 +454,17 @@ void handleSave() {
 void startSetupPortal() {
     if (strlen(FRAME_SETUP_AP_SSID) == 0 || strlen(FRAME_SETUP_AP_SSID) > 32 ||
         strlen(FRAME_SETUP_AP_PASSWORD) < 8 || strlen(FRAME_SETUP_AP_PASSWORD) > 63) {
+        Serial.println("Invalid setup AP credentials in secrets.h.");
         return;
     }
+    Serial.printf("Starting setup portal AP '%s'...\n", FRAME_SETUP_AP_SSID);
     portalSaved = false;
     WiFi.mode(WIFI_AP_STA);
     if (!WiFi.softAP(FRAME_SETUP_AP_SSID, FRAME_SETUP_AP_PASSWORD)) {
+        Serial.println("Failed to start SoftAP.");
         return;
     }
+    Serial.printf("Setup portal active at http://%s/\n", WiFi.softAPIP().toString().c_str());
     dnsServer.start(53, "*", WiFi.softAPIP());
     portal.on("/", HTTP_GET, []() { sendPortalPage(); });
     portal.on("/save", HTTP_POST, handleSave);
@@ -522,10 +530,9 @@ void setup() {
     }
 
     pinMode(SETUP_BUTTON_PIN, INPUT_PULLUP);
-    const uint32_t wakeCauses = esp_sleep_get_wakeup_causes();
-    const bool buttonWake = (wakeCauses & (1UL << ESP_SLEEP_WAKEUP_EXT0)) != 0 ||
-                            digitalRead(SETUP_BUTTON_PIN) == LOW;
-    if (buttonWake) {
+    const esp_sleep_wakeup_cause_t wakeCause = esp_sleep_get_wakeup_cause();
+    const bool buttonWake = wakeCause == ESP_SLEEP_WAKEUP_EXT0 || digitalRead(SETUP_BUTTON_PIN) == LOW;
+    if (buttonWake || settings.wifiSsid.isEmpty()) {
         startSetupPortal();
     }
     if (settings.wifiSsid.isEmpty()) {
