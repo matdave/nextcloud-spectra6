@@ -2,9 +2,11 @@
 
 This repository contains an on-demand photo service and ESP32 firmware for the Good Display GDEP073E01 / ESP32-L(C73) frame. The service authenticates each frame, discovers only files carrying the configured Nextcloud system tag, converts a random supported image, and returns the versioned 800×480 4-bit frame payload. Firmware stages and validates the whole response before refreshing the panel.
 
-## Continuous integration
+## Continuous integration and published image
 
-GitHub Actions builds the Docker image on every push and pull request, and can also be started manually from the Actions tab. The workflow tags the image `nextcloud-spectra6:ci` on the runner; it does not publish the image to a registry.
+GitHub Actions builds the Docker image on every push and pull request, and can also be started manually from the Actions tab. It publishes to `ghcr.io/matdave/nextcloud-spectra6` on pushes to the default branch and version-tag builds. Default-branch builds publish `latest`; all published builds also receive a commit-SHA tag, and version-tag builds retain their version tag. Pull requests and other branches are build-only.
+
+Use the ready-to-configure [`docker-compose.example.yaml`](docker-compose.example.yaml) to deploy the published image. GHCR packages may be private initially: make the package public in its GitHub package settings for anonymous pulls, or authenticate with a token that has `read:packages` access before pulling. The local [`compose.yaml`](compose.yaml) remains available for building and running directly from source.
 
 ## Server deployment
 
@@ -16,7 +18,7 @@ Requirements: Docker Engine with the Compose plugin, a Nextcloud account with ac
    - `nextcloud_app_password`: an app password, not the account's normal password.
    - `device_key_hashes`: one lowercase SHA-256 digest per active device key, one per line.
 3. Generate an independent URL-safe random bearer key for each frame (for example, `python -c 'import secrets; print(secrets.token_urlsafe(32))'`). Put the key on that frame during firmware provisioning; put only its lowercase SHA-256 digest in `device_key_hashes`. For rotation, add the new digest, provision the frame, then remove the old digest. Restart or recreate the service after changing the file; removing a digest revokes that key.
-4. Start with `docker compose up --build -d` and confirm `http://127.0.0.1:8000/healthz` returns `{"status":"ok"}` locally.
+4. For the published image, run `docker compose -f docker-compose.example.yaml pull` followed by `docker compose -f docker-compose.example.yaml up -d`. To build and run from source instead, use `docker compose up --build -d`. Confirm `http://127.0.0.1:8000/healthz` returns `{"status":"ok"}` locally.
 5. Configure the host's public HTTPS reverse proxy to forward only to `127.0.0.1:8000`. Preserve TLS validation at the frame and Nextcloud clients, do not cache `/v1/frame`, rate-limit repeated `/v1/frame` requests per device, do not log authorization headers or response bodies, and do not expose port 8000 publicly. The proxy is the public TLS termination boundary; restrict its upstream to this service.
 
 The container reads mounted secret files and runs without root, a writable root filesystem, or Linux capabilities. Nextcloud's WebDAV `REPORT` tag filter has version- and configuration-dependent behavior. The service requests a tag-filtered report and independently checks the returned tag metadata; it never falls back to an unfiltered file listing. A failed or unsupported DAV query returns `503`, not an unfiltered photo.

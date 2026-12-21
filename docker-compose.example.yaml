@@ -1,0 +1,49 @@
+services:
+  spectra6-server:
+    image: ghcr.io/matdave/nextcloud-spectra6:latest
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      NEXTCLOUD_URL: ${NEXTCLOUD_URL:?Set NEXTCLOUD_URL in .env}
+      NEXTCLOUD_TAG: ${NEXTCLOUD_TAG:?Set NEXTCLOUD_TAG in .env}
+      NEXTCLOUD_USERNAME_FILE: /run/secrets/nextcloud_username
+      NEXTCLOUD_APP_PASSWORD_FILE: /run/secrets/nextcloud_app_password
+      DEVICE_KEY_HASHES_FILE: /run/secrets/device_key_hashes
+      MAX_IMAGE_BYTES: ${MAX_IMAGE_BYTES:-15728640}
+      MAX_REPORT_BYTES: ${MAX_REPORT_BYTES:-2097152}
+      MAX_CANDIDATES: ${MAX_CANDIDATES:-30}
+      REQUEST_TIMEOUT_SECONDS: ${REQUEST_TIMEOUT_SECONDS:-12}
+    secrets:
+      - nextcloud_username
+      - nextcloud_app_password
+      - device_key_hashes
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 64
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/healthz', timeout=2).read()"
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+secrets:
+  nextcloud_username:
+    file: ./secrets/nextcloud_username
+  nextcloud_app_password:
+    file: ./secrets/nextcloud_app_password
+  device_key_hashes:
+    file: ./secrets/device_key_hashes
