@@ -9,6 +9,7 @@ secrets/
 .vscode/
 secrets*.h
 *.pyc
+*.so
 __pycache__/
 .DS_Store
 .devcontainer

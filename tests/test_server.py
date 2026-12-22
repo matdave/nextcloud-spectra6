@@ -8,7 +8,13 @@ from PIL import Image
 
 from server.app import create_app
 from server.config import Settings
-from server.imaging import ImageProcessingError, encode_frame, pack_nibbles
+from server.imaging import (
+    ImageProcessingError,
+    _dither_sierra_sorbet_c,
+    _dither_sierra_sorbet_py,
+    encode_frame,
+    pack_nibbles,
+)
 from server.nextcloud import NextcloudClient, TaggedImage
 
 
@@ -229,3 +235,29 @@ def test_encode_frame_rotations() -> None:
     payload_180 = encode_frame(raw, width=100, height=100, rotation=180)
     assert (payload_180[0] >> 4) == 2
     assert (payload_180[bottom_left_idx] >> 4) == 5
+
+
+def test_sierra_sorbet_palette_and_snapping() -> None:
+    # Test solid colors map to respective indices:
+    # 0: White, 1: Black, 2: Red, 3: Yellow, 4: Green, 5: Blue
+    test_colors = [
+        ((255, 255, 255), 0),
+        ((0, 0, 0), 1),
+        ((255, 0, 0), 2),
+        ((255, 255, 0), 3),
+        ((0, 255, 0), 4),
+        ((0, 0, 255), 5),
+    ]
+    for color, expected_idx in test_colors:
+        raw = png_image(color)
+        payload = encode_frame(raw, width=20, height=20)
+        assert (payload[0] >> 4) == expected_idx
+
+
+def test_dither_c_and_py_parity() -> None:
+    # Ensure C library and pure Python fallback produce identical output
+    img = Image.new("RGB", (30, 20), (120, 180, 220))
+    raw_rgb = img.tobytes()
+    c_out = _dither_sierra_sorbet_c(raw_rgb, 30, 20)
+    py_out = _dither_sierra_sorbet_py(raw_rgb, 30, 20)
+    assert c_out == py_out
