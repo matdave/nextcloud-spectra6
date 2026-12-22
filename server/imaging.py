@@ -23,7 +23,19 @@ class ImageProcessingError(ValueError):
     pass
 
 
-def encode_frame(source: bytes) -> bytes:
+def encode_frame(
+    source: bytes,
+    width: int = WIDTH,
+    height: int = HEIGHT,
+    rotation: int = 0,
+) -> bytes:
+    if width <= 0 or width % 2 != 0 or height <= 0:
+        raise ImageProcessingError("Invalid frame dimensions")
+    if rotation in (1, 2, 3):
+        rotation *= 90
+    if rotation not in (0, 90, 180, 270):
+        raise ImageProcessingError("Invalid rotation: must be 0, 90, 180, or 270 degrees")
+
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
@@ -31,8 +43,15 @@ def encode_frame(source: bytes) -> bytes:
                 opened.load()
                 oriented = ImageOps.exif_transpose(opened)
                 rgba = oriented.convert("RGBA")
-        fitted = ImageOps.fit(rgba, (WIDTH, HEIGHT), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
-        canvas = Image.new("RGBA", (WIDTH, HEIGHT), (255, 255, 255, 255))
+        target_size = (height, width) if rotation in (90, 270) else (width, height)
+        fitted = ImageOps.fit(rgba, target_size, method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
+        if rotation == 90:
+            fitted = fitted.transpose(Image.Transpose.ROTATE_270)
+        elif rotation == 180:
+            fitted = fitted.transpose(Image.Transpose.ROTATE_180)
+        elif rotation == 270:
+            fitted = fitted.transpose(Image.Transpose.ROTATE_90)
+        canvas = Image.new("RGBA", (width, height), (255, 255, 255, 255))
         canvas.alpha_composite(fitted)
         palette = Image.new("P", (1, 1))
         palette_values = [value for color in PALETTE for value in color]
@@ -42,7 +61,7 @@ def encode_frame(source: bytes) -> bytes:
             palette=palette,
             dither=Image.Dither.FLOYDSTEINBERG,
         )
-        return pack_nibbles(indexed.tobytes())
+        return pack_nibbles(indexed.tobytes(), width=width, height=height)
     except (
         EOFError,
         Image.DecompressionBombError,
@@ -55,8 +74,8 @@ def encode_frame(source: bytes) -> bytes:
         raise ImageProcessingError("Image could not be decoded safely") from exc
 
 
-def pack_nibbles(indices: bytes) -> bytes:
-    if len(indices) != WIDTH * HEIGHT or len(indices) % 2:
+def pack_nibbles(indices: bytes, width: int = WIDTH, height: int = HEIGHT) -> bytes:
+    if len(indices) != width * height or len(indices) % 2:
         raise ImageProcessingError("Pixel buffer has an invalid length")
     packed = bytearray(len(indices) // 2)
     for pixel in range(0, len(indices), 2):

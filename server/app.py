@@ -41,7 +41,12 @@ def create_app(
         return {"status": "ok"}
 
     @app.get("/v1/frame")
-    def get_frame(request: Request) -> Response:
+    def get_frame(
+        request: Request,
+        width: int | None = None,
+        height: int | None = None,
+        rotation: int | None = None,
+    ) -> Response:
         active_settings: Settings = request.app.state.settings
         authorization = request.headers.get("Authorization", "")
         if not authorization.startswith("Bearer "):
@@ -52,6 +57,48 @@ def create_app(
         digest = hashlib.sha256(device_key.encode("utf-8")).hexdigest()
         if not any(hmac.compare_digest(digest, known) for known in active_settings.device_key_hashes):
             raise HTTPException(status_code=401, detail="Invalid device credentials")
+
+        if width is None:
+            header_w = request.headers.get("X-Frame-Width")
+            if header_w is not None:
+                try:
+                    width = int(header_w)
+                except ValueError:
+                    raise HTTPException(status_code=400, detail="Invalid X-Frame-Width header")
+            else:
+                width = 800
+
+        if height is None:
+            header_h = request.headers.get("X-Frame-Height")
+            if header_h is not None:
+                try:
+                    height = int(header_h)
+                except ValueError:
+                    raise HTTPException(status_code=400, detail="Invalid X-Frame-Height header")
+            else:
+                height = 480
+
+        if rotation is None:
+            header_r = request.headers.get("X-Frame-Rotation")
+            if header_r is not None:
+                try:
+                    rotation = int(header_r)
+                except ValueError:
+                    raise HTTPException(status_code=400, detail="Invalid X-Frame-Rotation header")
+            else:
+                rotation = 0
+
+        if width <= 0 or width % 2 != 0 or width > 8192 or height <= 0 or height > 8192:
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid frame dimensions: width must be a positive even integer and height must be positive",
+            )
+
+        if rotation in (1, 2, 3):
+            rotation *= 90
+
+        if rotation not in (0, 90, 180, 270):
+            raise HTTPException(status_code=400, detail="Invalid rotation: must be 0, 90, 180, or 270 degrees")
 
         try:
             with request.app.state.client_factory(active_settings) as nextcloud:
@@ -64,7 +111,12 @@ def create_app(
                 random.SystemRandom().shuffle(images)
                 for image in images[: active_settings.max_candidates]:
                     try:
-                        payload = encode_frame(nextcloud.download_image(image))
+                        payload = encode_frame(
+                            nextcloud.download_image(image),
+                            width=width,
+                            height=height,
+                            rotation=rotation,
+                        )
                     except (ImageProcessingError, NextcloudError):
                         continue
                     return Response(
@@ -72,8 +124,8 @@ def create_app(
                         media_type="application/vnd.spectra6.frame",
                         headers={
                             "X-Frame-Format": "spectra6-4bpp-v1",
-                            "X-Frame-Width": "800",
-                            "X-Frame-Height": "480",
+                            "X-Frame-Width": str(width),
+                            "X-Frame-Height": str(height),
                             "Cache-Control": "no-store",
                         },
                     )

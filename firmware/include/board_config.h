@@ -23,3 +23,12 @@
 #ifndef SETUP_BUTTON_PIN
 #define SETUP_BUTTON_PIN 33
 #endif
+#ifndef EPD_WIDTH
+#define EPD_WIDTH 800
+#endif
+#ifndef EPD_HEIGHT
+#define EPD_HEIGHT 480
+#endif
+#ifndef EPD_ROTATION
+#define EPD_ROTATION 0
+#endif

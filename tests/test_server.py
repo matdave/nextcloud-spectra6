@@ -29,11 +29,20 @@ def png_image(color: tuple[int, int, int] = (255, 0, 0)) -> bytes:
     return data.getvalue()
 
 
-def request_frame(app, authorization: str) -> httpx.Response:
+def request_frame(
+    app,
+    authorization: str,
+    params: dict[str, str | int] | None = None,
+    headers: dict[str, str] | None = None,
+) -> httpx.Response:
+    req_headers = {"Authorization": authorization}
+    if headers:
+        req_headers.update(headers)
+
     async def perform_request() -> httpx.Response:
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            return await client.get("/v1/frame", headers={"Authorization": authorization})
+            return await client.get("/v1/frame", params=params, headers=req_headers)
 
     return asyncio.run(perform_request())
 
@@ -161,3 +170,62 @@ def test_invalid_image_does_not_produce_a_frame() -> None:
     app = create_app(SETTINGS, lambda settings: FakeNextcloud(settings, image_data=b"not an image"))
     response = request_frame(app, f"Bearer {DEVICE_KEY}")
     assert response.status_code == 503
+
+
+def test_custom_resolution_and_rotation_query_params() -> None:
+    app = create_app(SETTINGS, lambda settings: FakeNextcloud(settings))
+    response = request_frame(app, f"Bearer {DEVICE_KEY}", params={"width": 600, "height": 400, "rotation": 90})
+    assert response.status_code == 200
+    assert response.headers["x-frame-width"] == "600"
+    assert response.headers["x-frame-height"] == "400"
+    assert len(response.content) == 600 * 400 // 2
+
+
+def test_custom_resolution_and_rotation_headers() -> None:
+    app = create_app(SETTINGS, lambda settings: FakeNextcloud(settings))
+    response = request_frame(
+        app,
+        f"Bearer {DEVICE_KEY}",
+        headers={"X-Frame-Width": "480", "X-Frame-Height": "800", "X-Frame-Rotation": "180"},
+    )
+    assert response.status_code == 200
+    assert response.headers["x-frame-width"] == "480"
+    assert response.headers["x-frame-height"] == "800"
+    assert len(response.content) == 480 * 800 // 2
+
+
+def test_invalid_dimensions_or_rotation_rejected() -> None:
+    app = create_app(SETTINGS, lambda settings: FakeNextcloud(settings))
+    # Odd width
+    response = request_frame(app, f"Bearer {DEVICE_KEY}", params={"width": 801, "height": 480})
+    assert response.status_code == 400
+
+    # Negative height
+    response = request_frame(app, f"Bearer {DEVICE_KEY}", params={"width": 800, "height": -480})
+    assert response.status_code == 400
+
+    # Invalid rotation
+    response = request_frame(app, f"Bearer {DEVICE_KEY}", params={"rotation": 45})
+    assert response.status_code == 400
+
+
+def test_encode_frame_rotations() -> None:
+    # Top half blue (palette 5), bottom half red (palette 2) on a 100x100 image
+    img = Image.new("RGB", (100, 100), (0, 0, 255))
+    for y in range(50, 100):
+        for x in range(100):
+            img.putpixel((x, y), (255, 0, 0))
+    data = io.BytesIO()
+    img.save(data, format="PNG")
+    raw = data.getvalue()
+
+    # 0 degrees: top-left is blue (5), bottom-left is red (2)
+    payload_0 = encode_frame(raw, width=100, height=100, rotation=0)
+    assert (payload_0[0] >> 4) == 5
+    bottom_left_idx = (99 * 100 + 0) // 2
+    assert (payload_0[bottom_left_idx] >> 4) == 2
+
+    # 180 degrees: top-left is red (2), bottom-left is blue (5)
+    payload_180 = encode_frame(raw, width=100, height=100, rotation=180)
+    assert (payload_180[0] >> 4) == 2
+    assert (payload_180[bottom_left_idx] >> 4) == 5

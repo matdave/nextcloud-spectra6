@@ -30,8 +30,9 @@ extern const uint8_t rootca_crt_bundle_end[] asm("_binary_x509_crt_bundle_end");
 
 namespace {
 
-constexpr uint16_t FRAME_WIDTH = 800;
-constexpr uint16_t FRAME_HEIGHT = 480;
+constexpr uint16_t FRAME_WIDTH = EPD_WIDTH;
+constexpr uint16_t FRAME_HEIGHT = EPD_HEIGHT;
+constexpr uint16_t FRAME_ROTATION = EPD_ROTATION;
 constexpr uint16_t PAGE_HEIGHT = FRAME_HEIGHT / 4;
 constexpr size_t FRAME_BYTES = FRAME_WIDTH * FRAME_HEIGHT / 2;
 constexpr uint64_t POLL_INTERVAL_US = 15ULL * 60ULL * 1000000ULL;
@@ -64,7 +65,8 @@ String frameUrl(const String& baseUrl) {
     while (base.endsWith("/")) {
         base.remove(base.length() - 1);
     }
-    return base + "/v1/frame";
+    return base + "/v1/frame?width=" + String(FRAME_WIDTH) + "&height=" + String(FRAME_HEIGHT) +
+           "&rotation=" + String(FRAME_ROTATION);
 }
 
 bool validHttpsUrl(const String& value) {
@@ -209,6 +211,9 @@ bool configureRequest(HTTPClient& http, WiFiClientSecure& tls, const FrameSettin
     http.addHeader("Authorization", "Bearer " + candidate.deviceKey);
     http.addHeader("Accept", "application/vnd.spectra6.frame");
     http.addHeader("Accept-Encoding", "identity");
+    http.addHeader("X-Frame-Width", String(FRAME_WIDTH));
+    http.addHeader("X-Frame-Height", String(FRAME_HEIGHT));
+    http.addHeader("X-Frame-Rotation", String(FRAME_ROTATION));
     return true;
 }
 
@@ -226,7 +231,8 @@ bool probeEndpoint(const FrameSettings& candidate) {
     if (status == HTTP_CODE_OK) {
         valid = http.header("Content-Type").startsWith("application/vnd.spectra6.frame") &&
                 http.header("X-Frame-Format") == "spectra6-4bpp-v1" &&
-                http.header("X-Frame-Width") == "800" && http.header("X-Frame-Height") == "480" &&
+                http.header("X-Frame-Width") == String(FRAME_WIDTH) &&
+                http.header("X-Frame-Height") == String(FRAME_HEIGHT) &&
                 http.getSize() == static_cast<int>(FRAME_BYTES);
     }
     http.end();
@@ -246,7 +252,8 @@ bool stageFrame(const FrameSettings& candidate, bool forceRefresh = false) {
     if (status != HTTP_CODE_OK ||
         !http.header("Content-Type").startsWith("application/vnd.spectra6.frame") ||
         http.header("X-Frame-Format") != "spectra6-4bpp-v1" ||
-        http.header("X-Frame-Width") != "800" || http.header("X-Frame-Height") != "480" ||
+        http.header("X-Frame-Width") != String(FRAME_WIDTH) ||
+        http.header("X-Frame-Height") != String(FRAME_HEIGHT) ||
         http.getSize() != static_cast<int>(FRAME_BYTES)) {
         http.end();
         return false;
@@ -261,7 +268,7 @@ bool stageFrame(const FrameSettings& candidate, bool forceRefresh = false) {
         http.end();
         return false;
     }
-    Serial.println("Downloading frame payload (192,000 bytes)...");
+    Serial.printf("Downloading frame payload (%u bytes)...\n", FRAME_BYTES);
     WiFiClient* stream = http.getStreamPtr();
     uint8_t buffer[512];
     size_t received = 0;
