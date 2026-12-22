@@ -1,17 +1,18 @@
 #pragma once
 
-// Generic ESP32 development-board defaults; confirm every pin against the C73 kit.
+// Good Display ESP32 Development Kit (ESP32-L / ESP32-L(C73) + DESPI-C73 adapter) pinout:
+// CS -> GPIO 27, DC -> GPIO 14, RST -> GPIO 12, BUSY -> GPIO 13, SCK -> GPIO 18, MOSI -> GPIO 23
 #ifndef EPD_CS_PIN
-#define EPD_CS_PIN 5
+#define EPD_CS_PIN 27
 #endif
 #ifndef EPD_DC_PIN
-#define EPD_DC_PIN 17
+#define EPD_DC_PIN 14
 #endif
 #ifndef EPD_RST_PIN
-#define EPD_RST_PIN 16
+#define EPD_RST_PIN 12
 #endif
 #ifndef EPD_BUSY_PIN
-#define EPD_BUSY_PIN 4
+#define EPD_BUSY_PIN 13
 #endif
 #ifndef EPD_SCK_PIN
 #define EPD_SCK_PIN 18

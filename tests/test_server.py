@@ -101,6 +101,17 @@ def test_high_resolution_camera_photo_is_processed() -> None:
     assert len(payload) == 192_000
 
 
+def test_image_is_cropped_to_fill_display() -> None:
+    # Square aspect ratio should crop to 800x480 without white borders
+    image = Image.new("RGB", (300, 300), (255, 0, 0))
+    data = io.BytesIO()
+    image.save(data, format="PNG")
+    payload = encode_frame(data.getvalue())
+    assert len(payload) == 192_000
+    # Corner pixel at (0, 0) should be red (palette index 2), not white border (palette index 0)
+    assert (payload[0] >> 4) == 2
+
+
 def test_oversized_image_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 2)
     with pytest.raises(ImageProcessingError):

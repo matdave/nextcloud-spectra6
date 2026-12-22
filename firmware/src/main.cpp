@@ -233,7 +233,7 @@ bool probeEndpoint(const FrameSettings& candidate) {
     return valid;
 }
 
-bool stageFrame(const FrameSettings& candidate) {
+bool stageFrame(const FrameSettings& candidate, bool forceRefresh = false) {
     if (!synchronizeClock()) {
         return false;
     }
@@ -252,12 +252,16 @@ bool stageFrame(const FrameSettings& candidate) {
         return false;
     }
 
-    LittleFS.remove(FRAME_TEMP_PATH);
+    if (LittleFS.exists(FRAME_TEMP_PATH)) {
+        LittleFS.remove(FRAME_TEMP_PATH);
+    }
     File staged = LittleFS.open(FRAME_TEMP_PATH, FILE_WRITE);
     if (!staged) {
+        Serial.println("Failed to open temporary file for staging.");
         http.end();
         return false;
     }
+    Serial.println("Downloading frame payload (192,000 bytes)...");
     WiFiClient* stream = http.getStreamPtr();
     uint8_t buffer[512];
     size_t received = 0;
@@ -266,12 +270,14 @@ bool stageFrame(const FrameSettings& candidate) {
     const uint32_t transferStarted = millis();
     while (valid && received < FRAME_BYTES) {
         if (millis() - transferStarted > FRAME_TRANSFER_TIMEOUT_MS) {
+            Serial.println("Frame transfer timed out.");
             valid = false;
             break;
         }
         const int available = stream->available();
         if (available <= 0) {
             if (!http.connected()) {
+                Serial.println("HTTP connection closed before transfer completed.");
                 valid = false;
                 break;
             }
@@ -281,11 +287,13 @@ bool stageFrame(const FrameSettings& candidate) {
         const size_t wanted = min(static_cast<size_t>(available), min(sizeof(buffer), FRAME_BYTES - received));
         const size_t count = stream->readBytes(buffer, wanted);
         if (count == 0) {
+            Serial.println("Stream read 0 bytes unexpectedly.");
             valid = false;
             break;
         }
         for (size_t index = 0; index < count; ++index) {
             if ((buffer[index] >> 4) > 5 || (buffer[index] & 0x0F) > 5) {
+                Serial.printf("Invalid pixel color index encountered at byte %u.\n", received + index);
                 valid = false;
                 break;
             }
@@ -293,6 +301,7 @@ bool stageFrame(const FrameSettings& candidate) {
             fingerprint *= 1099511628211ULL;
         }
         if (!valid || staged.write(buffer, count) != count) {
+            Serial.println("Failed writing buffer to LittleFS.");
             valid = false;
             break;
         }
@@ -304,19 +313,29 @@ bool stageFrame(const FrameSettings& candidate) {
     http.end();
 
     if (!valid) {
+        Serial.printf("Frame download invalid. Received %u / %u bytes.\n", received, FRAME_BYTES);
         LittleFS.remove(FRAME_TEMP_PATH);
         return false;
     }
-    if (fingerprint == savedFrameFingerprint()) {
+    Serial.printf("Downloaded %u bytes successfully. Fingerprint: 0x%016llX\n", received, fingerprint);
+    if (!forceRefresh && fingerprint == savedFrameFingerprint()) {
+        Serial.println("Frame content unchanged (fingerprint matches saved image). Skipping refresh.");
         LittleFS.remove(FRAME_TEMP_PATH);
         return false;
     }
-    LittleFS.remove(FRAME_READY_PATH);
+    if (forceRefresh && fingerprint == savedFrameFingerprint()) {
+        Serial.println("Fingerprint matches saved image, but forcing display refresh on startup/reset.");
+    }
+    if (LittleFS.exists(FRAME_READY_PATH)) {
+        LittleFS.remove(FRAME_READY_PATH);
+    }
     if (!LittleFS.rename(FRAME_TEMP_PATH, FRAME_READY_PATH)) {
+        Serial.println("Failed to rename staged frame to ready path.");
         LittleFS.remove(FRAME_TEMP_PATH);
         return false;
     }
     stagedFingerprint = fingerprint;
+    Serial.println("Frame staged and ready to render.");
     return true;
 }
 
@@ -342,22 +361,34 @@ uint16_t panelColor(uint8_t index) {
 bool renderStagedFrame() {
     File frame = LittleFS.open(FRAME_READY_PATH, FILE_READ);
     if (!frame || frame.size() != FRAME_BYTES) {
+        Serial.printf("Ready frame file invalid or missing. Size: %u / %u\n", frame ? frame.size() : 0, FRAME_BYTES);
         if (frame) {
             frame.close();
         }
         return false;
     }
 
+    Serial.println("Initializing e-Paper display...");
+    pinMode(EPD_BUSY_PIN, INPUT);
+    pinMode(EPD_RST_PIN, OUTPUT);
+    pinMode(EPD_DC_PIN, OUTPUT);
+    pinMode(EPD_CS_PIN, OUTPUT);
+    digitalWrite(EPD_CS_PIN, HIGH);
+    digitalWrite(EPD_DC_PIN, HIGH);
+    digitalWrite(EPD_RST_PIN, HIGH);
+
     SPI.begin(EPD_SCK_PIN, -1, EPD_MOSI_PIN, EPD_CS_PIN);
-    display.init(0);
+    display.init(115200);
     display.setFullWindow();
     display.firstPage();
     uint16_t pageTop = 0;
     uint8_t row[FRAME_WIDTH / 2];
     bool valid = true;
+    Serial.println("Rendering frame to display (this may take 20-35 seconds)...");
     do {
         for (uint16_t y = pageTop; y < pageTop + PAGE_HEIGHT && y < FRAME_HEIGHT; ++y) {
             if (!frame.seek(static_cast<uint32_t>(y) * sizeof(row)) || frame.read(row, sizeof(row)) != sizeof(row)) {
+                Serial.printf("File read error at row %u.\n", y);
                 valid = false;
                 break;
             }
@@ -379,7 +410,12 @@ bool renderStagedFrame() {
     frame.close();
     display.powerOff();
     LittleFS.remove(FRAME_READY_PATH);
-    return valid && pageTop >= FRAME_HEIGHT;
+    if (valid && pageTop >= FRAME_HEIGHT) {
+        Serial.println("Display update complete.");
+        return true;
+    }
+    Serial.println("Display update failed or was aborted.");
+    return false;
 }
 
 String htmlEscape(String value) {
@@ -727,8 +763,12 @@ void sleepFrame(bool pollTimer) {
         ESP.restart();
     }
     if (pollTimer) {
+        Serial.printf("Entering deep sleep for %llu seconds...\n", POLL_INTERVAL_US / 1000000ULL);
         esp_sleep_enable_timer_wakeup(POLL_INTERVAL_US);
+    } else {
+        Serial.println("Entering deep sleep until setup button is pressed...");
     }
+    Serial.flush();
     esp_deep_sleep_start();
 }
 
@@ -736,6 +776,7 @@ void sleepFrame(bool pollTimer) {
 
 void setup() {
     Serial.begin(115200);
+    Serial.println("\n--- Spectra 6 Frame Starting ---");
     settings = loadSettings();
     if (!LittleFS.begin(true)) {
         Serial.println("LittleFS unavailable; keeping the current display image.");
@@ -749,13 +790,21 @@ void setup() {
         startSetupPortal();
     }
     if (settings.wifiSsid.isEmpty()) {
+        Serial.println("No Wi-Fi credentials configured; going to sleep.");
         sleepFrame(false);
     }
+    Serial.printf("Connecting to Wi-Fi '%s'...\n", settings.wifiSsid.c_str());
     if (!connectWifi(settings, WIFI_CONNECT_TIMEOUT_MS)) {
+        Serial.println("Wi-Fi connection failed; going to sleep.");
         sleepFrame(true);
     }
-    if (stageFrame(settings) && renderStagedFrame()) {
-        persistFrameFingerprint(stagedFingerprint);
+    Serial.println("Wi-Fi connected successfully.");
+    const bool isTimerWake = (wakeCause == ESP_SLEEP_WAKEUP_TIMER);
+    const bool forceRefresh = !isTimerWake || portalSaved;
+    if (stageFrame(settings, forceRefresh)) {
+        if (renderStagedFrame()) {
+            persistFrameFingerprint(stagedFingerprint);
+        }
     }
     sleepFrame(true);
 }

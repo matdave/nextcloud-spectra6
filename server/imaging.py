@@ -31,9 +31,9 @@ def encode_frame(source: bytes) -> bytes:
                 opened.load()
                 oriented = ImageOps.exif_transpose(opened)
                 rgba = oriented.convert("RGBA")
-        rgba.thumbnail((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+        fitted = ImageOps.fit(rgba, (WIDTH, HEIGHT), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
         canvas = Image.new("RGBA", (WIDTH, HEIGHT), (255, 255, 255, 255))
-        canvas.alpha_composite(rgba, ((WIDTH - rgba.width) // 2, (HEIGHT - rgba.height) // 2))
+        canvas.alpha_composite(fitted)
         palette = Image.new("P", (1, 1))
         palette_values = [value for color in PALETTE for value in color]
         palette_values.extend([255, 255, 255] * (256 - len(PALETTE)))
