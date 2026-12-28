@@ -41,6 +41,7 @@ constexpr uint32_t WIFI_CONNECT_TIMEOUT_MS = 20000;
 constexpr uint32_t HTTP_TIMEOUT_MS = 10000;
 constexpr uint32_t TIME_SYNC_TIMEOUT_MS = 15000;
 constexpr uint32_t FRAME_TRANSFER_TIMEOUT_MS = 120000;
+constexpr uint32_t MIN_PLAUSIBLE_REFRESH_MS = 8000;
 constexpr char FRAME_TEMP_PATH[] = "/frame.tmp";
 constexpr char FRAME_READY_PATH[] = "/frame.ready";
 
@@ -240,15 +241,29 @@ bool probeEndpoint(const FrameSettings& candidate) {
 }
 
 bool stageFrame(const FrameSettings& candidate, bool forceRefresh = false) {
+    Serial.println("Synchronizing clock via NTP...");
     if (!synchronizeClock()) {
+        Serial.println("NTP time sync failed; TLS needs a valid clock. Skipping update.");
         return false;
     }
     WiFiClientSecure tls;
     HTTPClient http;
     if (!configureRequest(http, tls, candidate)) {
+        Serial.printf("Request setup failed (URL valid: %d, device key valid: %d). URL: %s\n",
+                      validHttpsUrl(candidate.serverUrl), validDeviceKey(candidate.deviceKey),
+                      candidate.serverUrl.c_str());
         return false;
     }
+    Serial.printf("Requesting %s\n", frameUrl(candidate.serverUrl).c_str());
     const int status = http.GET();
+    Serial.printf("HTTP status %d (%s); Content-Type='%s' Format='%s' W='%s' H='%s' Size=%d (expected %u)\n",
+                  status, status < 0 ? http.errorToString(status).c_str() : "",
+                  http.header("Content-Type").c_str(), http.header("X-Frame-Format").c_str(),
+                  http.header("X-Frame-Width").c_str(), http.header("X-Frame-Height").c_str(),
+                  http.getSize(), FRAME_BYTES);
+    if (status == HTTP_CODE_NO_CONTENT) {
+        Serial.println("Server returned 204: no tagged image available.");
+    }
     if (status != HTTP_CODE_OK ||
         !http.header("Content-Type").startsWith("application/vnd.spectra6.frame") ||
         http.header("X-Frame-Format") != "spectra6-4bpp-v1" ||
@@ -384,14 +399,18 @@ bool renderStagedFrame() {
     digitalWrite(EPD_DC_PIN, HIGH);
     digitalWrite(EPD_RST_PIN, HIGH);
 
+    Serial.printf("Pins CS=%d DC=%d RST=%d BUSY=%d SCK=%d MOSI=%d; BUSY level before init: %d\n", EPD_CS_PIN,
+                  EPD_DC_PIN, EPD_RST_PIN, EPD_BUSY_PIN, EPD_SCK_PIN, EPD_MOSI_PIN, digitalRead(EPD_BUSY_PIN));
     SPI.begin(EPD_SCK_PIN, -1, EPD_MOSI_PIN, EPD_CS_PIN);
     display.init(115200);
+    Serial.printf("BUSY level after init: %d\n", digitalRead(EPD_BUSY_PIN));
     display.setFullWindow();
     display.firstPage();
     uint16_t pageTop = 0;
     uint8_t row[FRAME_WIDTH / 2];
     bool valid = true;
     Serial.println("Rendering frame to display (this may take 20-35 seconds)...");
+    const uint32_t renderStarted = millis();
     do {
         for (uint16_t y = pageTop; y < pageTop + PAGE_HEIGHT && y < FRAME_HEIGHT; ++y) {
             if (!frame.seek(static_cast<uint32_t>(y) * sizeof(row)) || frame.read(row, sizeof(row)) != sizeof(row)) {
@@ -414,9 +433,17 @@ bool renderStagedFrame() {
         }
         pageTop += PAGE_HEIGHT;
     } while (valid && display.nextPage());
+    const uint32_t renderMs = millis() - renderStarted;
+    Serial.printf("Render + refresh took %lu ms.\n", static_cast<unsigned long>(renderMs));
     frame.close();
     display.powerOff();
     LittleFS.remove(FRAME_READY_PATH);
+    // A real Spectra 6 full refresh holds BUSY for 15+ seconds; finishing much faster means the
+    // panel never started refreshing (no SPI traffic reaching it, or BUSY not wired to the panel).
+    if (valid && renderMs < MIN_PLAUSIBLE_REFRESH_MS) {
+        Serial.println("Panel did not report BUSY during refresh; treating update as failed (check wiring/pins).");
+        return false;
+    }
     if (valid && pageTop >= FRAME_HEIGHT) {
         Serial.println("Display update complete.");
         return true;

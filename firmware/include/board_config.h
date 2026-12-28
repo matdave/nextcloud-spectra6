@@ -30,5 +30,5 @@
 #define EPD_HEIGHT 480
 #endif
 #ifndef EPD_ROTATION
-#define EPD_ROTATION 0
+#define EPD_ROTATION 180
 #endif
