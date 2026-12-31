@@ -11,7 +11,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY server ./server
 RUN apt-get update && \
     apt-get install -y --no-install-recommends gcc libc6-dev && \
-    gcc -O3 -shared -fPIC server/dither_sierra_sorbet.c -o server/_dither.so && \
+    gcc -O3 -shared -fPIC server/dither_sierra_sorbet.c server/dither_calibrated.c -o server/_dither.so -lm && \
     apt-get purge -y --auto-remove gcc libc6-dev && \
     rm -rf /var/lib/apt/lists/*
 

@@ -116,6 +116,7 @@ def create_app(
                             width=width,
                             height=height,
                             rotation=rotation,
+                            processing=active_settings.image_processing,
                         )
                     except (ImageProcessingError, NextcloudError):
                         continue

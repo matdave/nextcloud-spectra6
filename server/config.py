@@ -44,6 +44,7 @@ class Settings:
     max_report_bytes: int = 2 * 1024 * 1024
     max_candidates: int = 30
     timeout_seconds: float = 12.0
+    image_processing: str = "auto"
 
     @classmethod
     def from_env(cls, environ: dict[str, str] | None = None) -> Settings:
@@ -64,6 +65,10 @@ class Settings:
         if parsed_url.query or parsed_url.fragment:
             raise ConfigurationError("NEXTCLOUD_URL must not include a query or fragment")
 
+        image_processing = values.get("IMAGE_PROCESSING", "").strip().lower() or "auto"
+        if image_processing not in ("auto", "classic"):
+            raise ConfigurationError("IMAGE_PROCESSING must be auto or classic")
+
         return cls(
             nextcloud_url=(required["NEXTCLOUD_URL"] or "").rstrip("/"),
             nextcloud_username=required["NEXTCLOUD_USERNAME"] or "",
@@ -74,6 +79,7 @@ class Settings:
             max_report_bytes=_positive_int(values, "MAX_REPORT_BYTES", 2 * 1024 * 1024),
             max_candidates=_positive_int(values, "MAX_CANDIDATES", 30),
             timeout_seconds=_positive_float(values, "REQUEST_TIMEOUT_SECONDS", 12.0),
+            image_processing=image_processing,
         )
 
 

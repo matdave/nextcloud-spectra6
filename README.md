@@ -25,6 +25,15 @@ The container reads mounted secret files and runs without root, a writable root 
 
 `GET /v1/frame` accepts `Authorization: Bearer <device-key>`. A successful response is `application/vnd.spectra6.frame`, format `spectra6-4bpp-v1`, with exactly 192,000 bytes. Pixels are row-major, two per byte, first pixel in the high nibble; indices are white `0`, black `1`, red `2`, yellow `3`, green `4`, blue `5`. `204` means no eligible photo; `401` means an invalid or revoked key; `503` means a temporary upstream or processing failure. All non-`200` responses leave the display unchanged.
 
+### Image processing
+
+`IMAGE_PROCESSING` selects how photos are converted to the six inks:
+
+- `auto` (default) measures each image, classifies it (photo, low- or high-contrast photo, illustration, text, line art, or pixel art), and picks the tone curve, lightness range, color matching, and dithering to suit. It dithers against the colors a Spectra 6 panel really shows (`PANEL_PALETTE` in `server/imaging.py`) rather than pure red, green, and so on. The chosen settings are written to the server log.
+- `classic` applies one fixed contrast, saturation, and brightness boost to every image, then Sierra dithering against pure colors.
+
+The heuristics and panel colors come from [epdoptimize](https://github.com/paperlesspaper/epdoptimize) (see `server/THIRD_PARTY_NOTICES.md`). Panels vary, so compare both modes on the actual frame. `auto` needs the compiled C library, which the Docker image includes; without it the server logs a warning and uses `classic`.
+
 The server bounds WebDAV response sizes, image download sizes, decoded pixel count, candidate count, and request timeouts. It rejects redirects, malformed images, unsafe resource URLs, and responses lacking tag metadata. No live Nextcloud instance was available during implementation, so verify the `REPORT` behavior with the deployed Nextcloud version before handing out frames.
 
 ## Firmware build and provisioning

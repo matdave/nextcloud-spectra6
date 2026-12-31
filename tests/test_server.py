@@ -4,10 +4,12 @@ import io
 
 import httpx
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
+from server import imaging
 from server.app import create_app
-from server.config import Settings
+from server.autotune import suggest_processing
+from server.config import ConfigurationError, Settings
 from server.imaging import (
     ImageProcessingError,
     _dither_sierra_sorbet_c,
@@ -261,3 +263,72 @@ def test_dither_c_and_py_parity() -> None:
     c_out = _dither_sierra_sorbet_c(raw_rgb, 30, 20)
     py_out = _dither_sierra_sorbet_py(raw_rgb, 30, 20)
     assert c_out == py_out
+
+
+def noisy_photo(low: int, high: int) -> Image.Image:
+    """Smooth color variation with grain, which reads as photographic."""
+    noise = [Image.effect_noise((800, 480), 60).resize((800, 480)) for _ in range(3)]
+    ramp = Image.linear_gradient("L").resize((800, 480))
+    channels = [Image.blend(ramp, layer, 0.4) for layer in noise]
+    return Image.merge("RGB", channels).point(lambda v: low + v * (high - low) // 255)
+
+
+def text_page() -> Image.Image:
+    image = Image.new("RGB", (800, 480), "white")
+    draw = ImageDraw.Draw(image)
+    for y in range(10, 470, 30):
+        for x in range(10, 780, 20):
+            draw.rectangle((x, y, x + 5, y + 12), fill="black")
+    return image
+
+
+def test_auto_settings_depend_on_image_content() -> None:
+    photo = suggest_processing(noisy_photo(0, 255))
+    assert photo.kind == "photo"
+    assert photo.diffuse
+
+    faded = suggest_processing(noisy_photo(110, 150))
+    assert faded.kind == "low_contrast_photo"
+    assert faded.lab_matching
+
+    page = suggest_processing(text_page())
+    assert page.kind in ("text", "line_art")
+    assert not page.diffuse
+
+
+def test_auto_mode_keeps_a_blue_sky_blue() -> None:
+    # Classic mode dithers sky blue with green ink, which looks teal on the panel.
+    sky = png_image((70, 150, 235))
+    used = {}
+    for mode in ("auto", "classic"):
+        payload = encode_frame(sky, width=100, height=100, processing=mode)
+        indices = [nibble for byte in payload for nibble in (byte >> 4, byte & 15)]
+        used[mode] = indices.count(4) / len(indices)
+    assert used["auto"] < 0.1 < used["classic"]
+
+
+def test_auto_mode_falls_back_to_classic_without_c_library(monkeypatch: pytest.MonkeyPatch) -> None:
+    source = png_image((120, 180, 220))
+    expected = encode_frame(source, width=40, height=30, processing="classic")
+    monkeypatch.setattr(imaging, "_load_c_dither_lib", lambda: None)
+    assert encode_frame(source, width=40, height=30, processing="auto") == expected
+
+
+@pytest.mark.parametrize("size", [(2, 1), (2, 2), (4, 3)])
+def test_auto_mode_handles_tiny_frames(size: tuple[int, int]) -> None:
+    width, height = size
+    assert len(encode_frame(png_image(), width=width, height=height)) == width * height // 2
+
+
+def test_image_processing_setting() -> None:
+    environ = {
+        "NEXTCLOUD_URL": "https://cloud.example.test",
+        "NEXTCLOUD_USERNAME": "frame-reader",
+        "NEXTCLOUD_APP_PASSWORD": "app-password",
+        "NEXTCLOUD_TAG": "Frame",
+        "DEVICE_KEY_HASHES": SETTINGS.device_key_hashes[0],
+    }
+    assert Settings.from_env(environ).image_processing == "auto"
+    assert Settings.from_env({**environ, "IMAGE_PROCESSING": "Classic"}).image_processing == "classic"
+    with pytest.raises(ConfigurationError):
+        Settings.from_env({**environ, "IMAGE_PROCESSING": "best"})

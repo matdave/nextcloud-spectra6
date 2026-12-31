@@ -23,6 +23,7 @@ services:
       MAX_REPORT_BYTES: ${MAX_REPORT_BYTES:-2097152}
       MAX_CANDIDATES: ${MAX_CANDIDATES:-30}
       REQUEST_TIMEOUT_SECONDS: ${REQUEST_TIMEOUT_SECONDS:-12}
+      IMAGE_PROCESSING: ${IMAGE_PROCESSING:-auto}
     secrets:
       - nextcloud_username
       - nextcloud_app_password

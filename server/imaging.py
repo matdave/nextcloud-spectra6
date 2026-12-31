@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import ctypes
 import io
-import os
+import logging
 import subprocess
 import warnings
 from pathlib import Path
 
 from PIL import Image, ImageEnhance, ImageOps
+
+from server.autotune import suggest_processing
 
 WIDTH = 800
 HEIGHT = 480
@@ -19,13 +21,41 @@ PALETTE = (
     (0, 255, 0),      # 4: Green
     (0, 0, 255),      # 5: Blue
 )
+# The same inks as measured on a real panel, which are far duller than the nominal
+# colors above. From epdoptimize's "aitjcize-spectra6" palette.
+PANEL_PALETTE = (
+    (0xBE, 0xC8, 0xC8),
+    (0x02, 0x02, 0x02),
+    (0x87, 0x13, 0x00),
+    (0xCD, 0xCA, 0x00),
+    (0x27, 0x66, 0x3C),
+    (0x05, 0x40, 0x9E),
+)
 Image.MAX_IMAGE_PIXELS = 100_000_000
+
+# Uvicorn's own logger, so messages reach the container log without extra setup.
+logger = logging.getLogger("uvicorn.error")
 
 _C_LIB: ctypes.CDLL | None = None
 
 
 class ImageProcessingError(ValueError):
     pass
+
+
+class _CalibratedSettings(ctypes.Structure):
+    # Mirrors Settings in dither_calibrated.c.
+    _fields_ = [
+        ("exposure", ctypes.c_uint8 * 256),
+        ("tone", ctypes.c_uint8 * 256),
+        ("saturation", ctypes.c_double),
+        ("range_strength", ctypes.c_double),
+        ("low_percentile", ctypes.c_double),
+        ("high_percentile", ctypes.c_double),
+        ("lab_matching", ctypes.c_int32),
+        ("kernel", ctypes.c_int32),
+        ("diffuse", ctypes.c_int32),
+    ]
 
 
 def _load_c_dither_lib() -> ctypes.CDLL | None:
@@ -35,18 +65,19 @@ def _load_c_dither_lib() -> ctypes.CDLL | None:
 
     module_dir = Path(__file__).resolve().parent
     so_path = module_dir / "_dither.so"
-    c_source = module_dir / "dither_sierra_sorbet.c"
+    sources = [module_dir / "dither_sierra_sorbet.c", module_dir / "dither_calibrated.c"]
 
-    if not so_path.exists() and c_source.exists():
-        try:
+    try:
+        # Rebuild a library left over from before a source change.
+        if not so_path.exists() or so_path.stat().st_mtime < max(p.stat().st_mtime for p in sources):
             subprocess.run(
-                ["gcc", "-O3", "-shared", "-fPIC", str(c_source), "-o", str(so_path)],
+                ["gcc", "-O3", "-shared", "-fPIC", *map(str, sources), "-o", str(so_path), "-lm"],
                 check=True,
                 capture_output=True,
-                timeout=10,
+                timeout=30,
             )
-        except Exception:
-            pass
+    except (OSError, subprocess.SubprocessError):
+        pass
 
     if so_path.exists():
         try:
@@ -58,11 +89,49 @@ def _load_c_dither_lib() -> ctypes.CDLL | None:
                 ctypes.POINTER(ctypes.c_uint8),
             ]
             lib.dither_sierra_sorbet.restype = None
+            lib.dither_calibrated.argtypes = [
+                ctypes.c_char_p,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_char_p,
+                ctypes.POINTER(_CalibratedSettings),
+                ctypes.POINTER(ctypes.c_uint8),
+            ]
+            lib.dither_calibrated.restype = ctypes.c_int
             _C_LIB = lib
             return _C_LIB
-        except Exception:
+        except (OSError, AttributeError):
             pass
     return None
+
+
+def _dither_auto(image: Image.Image) -> bytes | None:
+    """Dither with settings chosen for this image, or None without the C library."""
+    lib = _load_c_dither_lib()
+    if lib is None:
+        logger.warning("C dithering library unavailable; using classic image processing")
+        return None
+
+    chosen = suggest_processing(image)
+    logger.info("Image processing: %s", chosen)
+    low, high = chosen.range_percentiles or (-1.0, -1.0)
+    settings = _CalibratedSettings(
+        exposure=(ctypes.c_uint8 * 256)(*chosen.exposure_lookup()),
+        tone=(ctypes.c_uint8 * 256)(*chosen.tone_lookup()),
+        saturation=chosen.saturation,
+        range_strength=chosen.range_strength,
+        low_percentile=low,
+        high_percentile=high,
+        lab_matching=chosen.lab_matching,
+        kernel=chosen.kernel,
+        diffuse=chosen.diffuse,
+    )
+    width, height = image.size
+    palette = bytes(channel for color in PANEL_PALETTE for channel in color)
+    indices = (ctypes.c_uint8 * (width * height))()
+    if lib.dither_calibrated(image.tobytes(), width, height, palette, ctypes.byref(settings), indices):
+        raise ImageProcessingError("Not enough memory to dither the image")
+    return bytes(indices)
 
 
 def _dither_sierra_sorbet_c(img_bytes: bytes, width: int, height: int) -> bytes:
@@ -209,6 +278,7 @@ def encode_frame(
     width: int = WIDTH,
     height: int = HEIGHT,
     rotation: int = 0,
+    processing: str = "auto",
 ) -> bytes:
     if width <= 0 or width % 2 != 0 or height <= 0:
         raise ImageProcessingError("Invalid frame dimensions")
@@ -234,8 +304,11 @@ def encode_frame(
             fitted = fitted.transpose(Image.Transpose.ROTATE_90)
         canvas = Image.new("RGBA", (width, height), (255, 255, 255, 255))
         canvas.alpha_composite(fitted)
-        rgb_canvas = enhance_for_epaper(canvas.convert("RGB"))
-        indices = _dither_sierra_sorbet_c(rgb_canvas.tobytes(), width, height)
+        rgb_canvas = canvas.convert("RGB")
+        indices = _dither_auto(rgb_canvas) if processing == "auto" else None
+        if indices is None:
+            rgb_canvas = enhance_for_epaper(rgb_canvas)
+            indices = _dither_sierra_sorbet_c(rgb_canvas.tobytes(), width, height)
         return pack_nibbles(indices, width=width, height=height)
     except (
         EOFError,
